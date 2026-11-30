@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CryptoPunk traits with NMF</title>
+<meta name="description" content="Non-negative matrix factorisation written from scratch in NumPy and used to split 500 CryptoPunk images into traits like hair, hats, glasses and pipes. TMA4320, NTNU.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;600&family=Alegreya+Sans:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+
+  <nav class="top">
+    <a href="https://axelf.no">Axel Hagen</a>
+    <a href="https://github.com/axelfhagen/cryptopunks-trait-decomposition">Code on GitHub</a>
+  </nav>
+
+  <main>
+  <header>
+    <p class="kicker">NTNU · TMA4320 · Spring 2022</p>
+    <h1>CryptoPunk traits with NMF</h1>
+    <p class="lede">We wrote non-negative matrix factorisation from scratch in NumPy and used it to split 500 CryptoPunk images into hair, hats, glasses and pipes.</p>
+  </header>
+
+  <figure class="hero">
+    <img class="pixel" src="img/traits-d64.png" width="206" height="206" alt="An 8 by 8 grid of 64 dark tiles, each showing one learned component: blonde hair, a blue bandana, a hood, 3D glasses, a cowboy hat, a pipe, a purple cap, red spiky hair and so on.">
+    <figcaption>The 64 columns of W for d = 64, each reshaped to a 24 × 24 RGB image and scaled so its brightest value is 1. Most of them hold a single trait.</figcaption>
+  </figure>
+
+  <div class="prose">
+
+    <h2>What NMF does</h2>
+    <p>NMF writes a non-negative matrix A as a product A ≈ WH, where W (m × d) and H (d × n) are also non-negative and d is small. Nothing can be subtracted, so each column of A has to be built by adding columns of W together. The columns of W therefore tend to become parts rather than whole images, and H says how much of each part every image uses.</p>
+    <p>We took 500 random punks out of the 10,000, dropped the alpha channel and flattened each 24 × 24 × 3 image into one column. That gives an A of size 1728 × 500. Every punk sits in the same place and faces the same way, so a row of A is the same pixel in every image.</p>
+
+    <h2>The multiplicative update</h2>
+    <p>We used Lee and Seung's multiplicative update. Start with random non-negative W and H, then repeat:</p>
+    <div class="eq" role="math" aria-label="H becomes H times W transpose A, divided by W transpose W H plus delta. W becomes W times A H transpose, divided by W H H transpose plus delta.">
+      <div>H ← H ⊙ (W<sup>T</sup>A) ⊘ (W<sup>T</sup>WH + δ)</div>
+      <div>W ← W ⊙ (AH<sup>T</sup>) ⊘ (WHH<sup>T</sup> + δ)</div>
+    </div>
+    <p>⊙ and ⊘ are element-wise multiplication and division, and δ = 10<sup>−9</sup> keeps the division away from zero. Each step multiplies the old values by a non-negative factor, so W and H stay non-negative without any clipping. It also means an entry that reaches zero stays there, which is why the starting values are random instead of zero. From the notebook:</p>
+<pre><code>W = np.random.uniform(0,1,[M,d])*np.sqrt(np.mean(A)/d)
+H = np.random.uniform(0,1,[d,N])*np.sqrt(np.mean(A)/d)
+
+for k in range(1,max_iter+1):
+    H = np.divide(np.multiply(H,np.dot(W.T,A)), np.dot(np.dot(W.T,W),H)+delta)
+    W = np.divide(np.multiply(W,np.dot(A,H.T)), np.dot(np.dot(W,H),H.T)+delta)
+    norms[k] = np.linalg.norm(A - np.dot(W,H), 'fro')</code></pre>
+    <p>Before the punks we tried it on small matrices. With d equal to the rank, a 2 × 2 and a 3 × 2 matrix were recovered with ‖A − WH‖ around 10<sup>−9</sup>. With d = 1 the 2 × 2 identity could not get below an error of 1. The error never went up from one iteration to the next.</p>
+    <p>On the punks every run used 1000 iterations. The error drops fast at first and flattens out after roughly 50 to 100 iterations.</p>
+
+    <figure class="plot">
+      <img src="img/error-vs-iterations.png" width="587" height="293" alt="Log-scale plot of the Frobenius norm of A minus W_k H_k against iteration k from 0 to 1000 for d = 16, 32 and 64. All three drop steeply in the first hundred iterations and level off, with d = 64 lowest.">
+      <figcaption>‖A − W<sub>k</sub>H<sub>k</sub>‖<sub>F</sub> on the punks for d = 16, 32 and 64.</figcaption>
+    </figure>
+
+    <h2>Choosing d</h2>
+    <p>d is the number of components, so it caps how many traits NMF can separate. We ran d = 36, 64 and 144.</p>
+    <p>At d = 36 there are too few components for every trait to get its own, and many of them mix a trait with a face or with a second trait. At d = 144 most components show one clear trait, but some traits show up more than once: the red spiky hair is in two nearly identical components. d = 64, at the top of the page, sits in between.</p>
+  </div>
+
+  <div class="grid-2" style="margin-top: 2rem">
+    <figure>
+      <img class="pixel" src="img/traits-d36.png" width="154" height="154" alt="A 6 by 6 grid of components for d = 36. Several tiles mix a trait with a face, such as a pipe together with a face.">
+      <figcaption>d = 36</figcaption>
+    </figure>
+    <figure>
+      <img class="pixel" src="img/traits-d144.png" width="310" height="310" alt="A 12 by 12 grid of components for d = 144. Most tiles show one small trait, and the red spiky hair appears twice.">
+      <figcaption>d = 144</figcaption>
+    </figure>
+  </div>
+
+  <div class="prose">
+    <p>We also ran d = 8, 16, 32 and so on up to 1024. The final error keeps falling as d grows and is close to zero at d = 1024, but at that size W and H hold more numbers than A does. The eight runs took 331 seconds.</p>
+    <figure class="plot">
+      <img src="img/error-vs-d.png" width="512" height="290" alt="Plot of the final Frobenius norm of A minus WH against d. It falls steeply from about 100 at d = 8 and approaches zero at d = 1024.">
+      <figcaption>Final ‖A − WH‖<sub>F</sub> after 1000 iterations for d from 8 to 1024.</figcaption>
+    </figure>
+
+    <h2>Reconstructing punks</h2>
+    <p>Multiplying W and H back together gives a reconstruction of every punk. With d = 64 the traits land where they should: hats, hair, glasses and cigarettes are all there. The colours are less exact. Skin often turns grey or speckled, and some traits come back in the colour of their component instead of the original, like the dark hood in the fifth pair, which comes back light grey.</p>
+  </div>
+
+  <figure>
+    <div class="pairs">
+      <div><img class="pixel" src="img/punks/02-orig.png" width="24" height="24" alt="Original: cowboy hat and cigarette"><img class="pixel" src="img/punks/02-recon.png" width="24" height="24" alt="Reconstruction"></div>
+      <div><img class="pixel" src="img/punks/12-orig.png" width="24" height="24" alt="Original: long blonde hair"><img class="pixel" src="img/punks/12-recon.png" width="24" height="24" alt="Reconstruction"></div>
+      <div><img class="pixel" src="img/punks/19-orig.png" width="24" height="24" alt="Original: purple mohawk"><img class="pixel" src="img/punks/19-recon.png" width="24" height="24" alt="Reconstruction"></div>
+      <div><img class="pixel" src="img/punks/20-orig.png" width="24" height="24" alt="Original: red spiky hair and visor"><img class="pixel" src="img/punks/20-recon.png" width="24" height="24" alt="Reconstruction"></div>
+      <div><img class="pixel" src="img/punks/27-orig.png" width="24" height="24" alt="Original: dark grey hood"><img class="pixel" src="img/punks/27-recon.png" width="24" height="24" alt="Reconstruction with a light grey hood"></div>
+      <div><img class="pixel" src="img/punks/33-orig.png" width="24" height="24" alt="Original: blonde hair and 3D glasses"><img class="pixel" src="img/punks/33-recon.png" width="24" height="24" alt="Reconstruction"></div>
+      <div><img class="pixel" src="img/punks/54-orig.png" width="24" height="24" alt="Original: green zombie with mohawk"><img class="pixel" src="img/punks/54-recon.png" width="24" height="24" alt="Reconstruction"></div>
+      <div><img class="pixel" src="img/punks/62-orig.png" width="24" height="24" alt="Original: 3D glasses and cigarette"><img class="pixel" src="img/punks/62-recon.png" width="24" height="24" alt="Reconstruction"></div>
+    </div>
+    <figcaption>Left in each pair: original. Right: WH with d = 64, scaled so its brightest value is 1, with the original alpha channel put back.</figcaption>
+  </figure>
+
+  <div class="prose">
+    <h2>Removing noise</h2>
+    <p>Last, we added Gaussian noise with σ = 0.1 to every non-zero pixel value, clipped the result to [0, 1] and ran NMF with d = 64 on the noisy images. The noisy images were ‖A<sub>noisy</sub> − A‖<sub>F</sub> = 42.1 away from the clean ones.</p>
+  </div>
+
+  <figure>
+    <div class="triples">
+      <div><img class="pixel" src="img/punks/02-orig.png" width="24" height="24" alt="Original"><img class="pixel" src="img/punks/02-noisy.png" width="24" height="24" alt="With noise"><img class="pixel" src="img/punks/02-denoised.png" width="24" height="24" alt="NMF of the noisy images"></div>
+      <div><img class="pixel" src="img/punks/19-orig.png" width="24" height="24" alt="Original"><img class="pixel" src="img/punks/19-noisy.png" width="24" height="24" alt="With noise"><img class="pixel" src="img/punks/19-denoised.png" width="24" height="24" alt="NMF of the noisy images"></div>
+      <div><img class="pixel" src="img/punks/54-orig.png" width="24" height="24" alt="Original"><img class="pixel" src="img/punks/54-noisy.png" width="24" height="24" alt="With noise"><img class="pixel" src="img/punks/54-denoised.png" width="24" height="24" alt="NMF of the noisy images"></div>
+      <div><img class="pixel" src="img/punks/27-orig.png" width="24" height="24" alt="Original hooded punk"><img class="pixel" src="img/punks/27-noisy.png" width="24" height="24" alt="With noise"><img class="pixel" src="img/punks/27-denoised.png" width="24" height="24" alt="NMF of the noisy images, hood and face smeared into mixed colours"></div>
+    </div>
+    <figcaption>Each row: original, with noise, and WH from the noisy images (d = 64).</figcaption>
+  </figure>
+
+  <div class="prose">
+    <p>Most of the speckle is smoothed away. Punks with little contrast do worse: the hooded punk, which is mostly dark colours, comes back smeared and miscoloured.</p>
+    <p>Measured against the clean images, the error follows the noise-free curve for small d, then flattens out and grows again. With enough components NMF starts fitting the noise as well. A finer sweep from 128 to 256 put the lowest error around d = 160 to 180, at roughly 29.5, below the 42.1 of the noisy images themselves.</p>
+  </div>
+
+  <div class="grid-2" style="margin-top: 2rem">
+    <figure class="plot">
+      <img src="img/noise-error-vs-d.png" width="513" height="318" alt="Plot of the error against the clean images for d from 8 to 1024, with and without noise. Without noise the error keeps falling toward zero. With noise it bottoms out near 30 between d = 128 and 256 and rises to about 40 at d = 1024.">
+      <figcaption>‖A − WH‖<sub>F</sub> against the clean A, with W and H fitted to noisy or clean images.</figcaption>
+    </figure>
+    <figure class="plot">
+      <img src="img/noise-error-128-256.png" width="532" height="318" alt="Plot of the error for the noisy images for d from 128 to 256 in steps of 16. The lowest point is at d = 160, with a second dip at d = 192.">
+      <figcaption>The noisy case for d = 128 to 256.</figcaption>
+    </figure>
+  </div>
+
+  <div class="prose">
+    <p>The <a href="https://github.com/axelfhagen/cryptopunks-trait-decomposition/blob/main/NMF-cryptopunk-traits.ipynb">notebook</a> has the full write-up. The images are not in the repo, so rerunning it needs the CryptoPunk PNGs in <code>./imgs/</code>.</p>
+  </div>
+  </main>
+
+  <footer>
+    <a href="https://axelf.no">Axel Hagen</a> ·
+    <a href="https://github.com/axelfhagen/cryptopunks-trait-decomposition">github.com/axelfhagen/cryptopunks-trait-decomposition</a> ·
+    <a href="https://axelf.no">axelf.no</a>
+  </footer>
+
+</div>
+</body>
+</html>
